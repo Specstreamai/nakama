@@ -111,6 +111,25 @@ function buildRequest(
     };
   }
 
+  // SpecStream reads the query from the URL and takes a bearer key; `speed=fast`
+  // picks its cheaper tier.
+  if (config.provider === "specstream") {
+    const url = new URL(config.endpoint);
+
+    url.searchParams.set("q", query);
+    url.searchParams.set("num", String(MAX_RESULTS));
+    url.searchParams.set("speed", "fast");
+
+    return {
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${config.apiKey}`,
+      },
+      method: "GET",
+      url: url.toString(),
+    };
+  }
+
   const headers: SearchRequestHeaders = {
     accept: "application/json",
     "content-type": "application/json",
@@ -171,7 +190,10 @@ function buildRequest(
   };
 }
 
-/** Exa puts hits on `results`; Firecrawl on `data.web`; You.com on `results.web`. */
+/**
+ * Exa puts hits on `results`; Firecrawl on `data.web`; You.com on
+ * `results.web`; SpecStream on `data.sources`.
+ */
 function findResultArray(payload: JsonValue): JsonValue[] {
   const record = readRecord(payload);
 
@@ -179,7 +201,7 @@ function findResultArray(payload: JsonValue): JsonValue[] {
     return [];
   }
 
-  for (const key of ["results", "web"]) {
+  for (const key of ["results", "web", "sources"]) {
     const candidate = record[key];
 
     if (Array.isArray(candidate) && candidate.length > 0) {
@@ -213,8 +235,10 @@ function toResult(entry: JsonValue): CustomWebSearchResult | null {
     return null;
   }
 
-  // You.com puts query passages on `contents.highlights`.
-  const highlights = readRecord(record.contents ?? null)?.highlights;
+  // You.com puts query passages on `contents.highlights`; SpecStream on
+  // `highlights`.
+  const highlights =
+    readRecord(record.contents ?? null)?.highlights ?? record.highlights;
 
   const passages = Array.isArray(highlights)
     ? highlights.flatMap((part) => readString(part) ?? []).join(" ")
@@ -237,7 +261,8 @@ function toResult(entry: JsonValue): CustomWebSearchResult | null {
     result.snippet = truncate(snippet, MAX_SNIPPET_CHARS);
   }
 
-  const publishedDate = readString(record.publishedDate);
+  const publishedDate =
+    readString(record.publishedDate) ?? readString(record.published);
 
   if (publishedDate) {
     result.publishedDate = publishedDate;
@@ -270,6 +295,21 @@ export function parseCustomWebSearchResults(
   return results;
 }
 
+/** SpecStream answers a failed call with `{ error: { code, message } }`. */
+function readSpecStreamErrorMessage(body: string): string | undefined {
+  let payload: JsonValue;
+
+  try {
+    payload = JsonValueSchema.parse(JSON.parse(body));
+  } catch {
+    return undefined;
+  }
+
+  const error = readRecord(readRecord(payload)?.error ?? null);
+
+  return readString(error?.message);
+}
+
 function resolveSignal(context: ToolContext | undefined): AbortSignal {
   const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
 
@@ -299,13 +339,17 @@ export async function runCustomWebSearch(
   const response = await fetch(url, withDisabledFetchIdle(init));
 
   if (!response.ok) {
+    const errorBody = (
+      await readBoundedBody(response, MAX_ERROR_BODY_BYTES).then(
+        (bytes) => bytes.toString("utf8"),
+        () => ""
+      )
+    ).trim();
+
     const detail = truncate(
-      (
-        await readBoundedBody(response, MAX_ERROR_BODY_BYTES).then(
-          (bytes) => bytes.toString("utf8"),
-          () => ""
-        )
-      ).trim(),
+      config.provider === "specstream"
+        ? (readSpecStreamErrorMessage(errorBody) ?? errorBody)
+        : errorBody,
       MAX_ERROR_BODY_CHARS
     );
 

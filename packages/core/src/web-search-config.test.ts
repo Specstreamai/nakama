@@ -30,6 +30,7 @@ describe("web search config", () => {
     delete process.env.SERPLY_API_KEY;
     delete process.env.KEENABLE_API_KEY;
     delete process.env.YDC_API_KEY;
+    delete process.env.SPECSTREAM_API_KEY;
   });
 
   async function useTempConfigDir(): Promise<void> {
@@ -177,5 +178,20 @@ describe("web search config", () => {
 
     expect((await loadWebSearchSettingsPublic()).configured).toBe(true);
     expect(isWebSearchProvider("youcom")).toBe(true);
+  });
+
+  test("needs a key for SpecStream", async () => {
+    await useTempConfigDir();
+
+    const saved = await saveWebSearchConfig({ provider: "specstream" });
+
+    expect(saved.configured).toBe(false);
+    expect(saved.endpoint).toBe("https://api.specstream.ai/v1/web-search");
+
+    process.env.SPECSTREAM_API_KEY = "specstream-secret-key-1234";
+
+    expect((await loadWebSearchSettingsPublic()).configured).toBe(true);
+    expect(isWebSearchProvider("specstream")).toBe(true);
+    expect(WEB_SEARCH_PROVIDER_LABELS.specstream).toBe("SpecStream");
   });
 });

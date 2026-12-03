@@ -33,6 +33,7 @@ const PROVIDER_PRESETS: Array<{
   { label: "Serply", value: "serply" },
   { label: "Keenable", value: "keenable" },
   { label: "You.com", value: "youcom" },
+  { label: "SpecStream", value: "specstream" },
 ];
 
 function useSavedHint() {

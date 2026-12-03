@@ -343,6 +343,84 @@ describe("createCustomWebSearchTool", () => {
     );
     expect(captured[0]?.body).toEqual({ count: 5, query: "bun release" });
   });
+
+  test("sends a SpecStream search as a GET with a bearer key", async () => {
+    const captured: CapturedRequest[] = [];
+    stubFetch(
+      {
+        body: {
+          data: {
+            sources: [
+              {
+                highlights: [],
+                published: "2026-11-02",
+                snippet: "Release notes",
+                title: "Bun 1.4",
+                url: "https://bun.sh",
+              },
+            ],
+          },
+        },
+      },
+      captured
+    );
+
+    const tool = createCustomWebSearchTool(
+      config({
+        apiKey: "specstream-key",
+        endpoint: "https://api.specstream.ai/v1/web-search",
+        provider: "specstream",
+      })
+    );
+
+    const output = await tool?.run({ query: "bun release notes" }, {});
+    const url = new URL(String(captured[0]?.url));
+
+    expect(captured[0]?.method).toBe("GET");
+    expect(`${url.origin}${url.pathname}`).toBe(
+      "https://api.specstream.ai/v1/web-search"
+    );
+    expect(url.searchParams.get("q")).toBe("bun release notes");
+    expect(url.searchParams.get("num")).toBe("5");
+    expect(url.searchParams.get("speed")).toBe("fast");
+    expect(captured[0]?.headers.authorization).toBe("Bearer specstream-key");
+    expect(captured[0]?.headers["x-api-key"]).toBeUndefined();
+    expect(output?.results).toEqual([
+      {
+        publishedDate: "2026-11-02",
+        snippet: "Release notes",
+        title: "Bun 1.4",
+        url: "https://bun.sh",
+      },
+    ]);
+  });
+
+  test("surfaces SpecStream's error message", async () => {
+    stubFetch(
+      {
+        body: {
+          error: {
+            code: "insufficient_credit",
+            details: {},
+            message: "credit-exhausted",
+          },
+        },
+        status: 402,
+      },
+      []
+    );
+
+    const tool = createCustomWebSearchTool(
+      config({
+        endpoint: "https://api.specstream.ai/v1/web-search",
+        provider: "specstream",
+      })
+    );
+
+    await expect(tool?.run({ query: "anything" }, {})).rejects.toThrow(
+      / 402 — credit-exhausted\.$/
+    );
+  });
 });
 
 describe("parseCustomWebSearchResults", () => {
@@ -384,5 +462,30 @@ describe("parseCustomWebSearchResults", () => {
     });
 
     expect(results[0]?.snippet).toBe("First passage. Second passage.");
+  });
+
+  test("reads SpecStream's data.sources and falls back to highlights", () => {
+    const results = parseCustomWebSearchResults({
+      data: {
+        sources: [
+          {
+            highlights: ["First passage.", "Second passage."],
+            published: null,
+            snippet: "",
+            title: "Bun",
+            url: "https://bun.sh",
+          },
+          { snippet: "No URL", title: "Skipped" },
+        ],
+      },
+    });
+
+    expect(results).toEqual([
+      {
+        snippet: "First passage. Second passage.",
+        title: "Bun",
+        url: "https://bun.sh",
+      },
+    ]);
   });
 });

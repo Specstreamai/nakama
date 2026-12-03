@@ -1942,7 +1942,8 @@ export type WebSearchProvider =
   | "firecrawl"
   | "serply"
   | "keenable"
-  | "youcom";
+  | "youcom"
+  | "specstream";
 
 export interface WebSearchSettingsResponse {
   apiKeyMasked: string | null;
